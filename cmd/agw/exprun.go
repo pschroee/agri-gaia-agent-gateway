@@ -1028,9 +1028,11 @@ func (r *expRunner) abort(ctx context.Context, chatID string) {
 // is the run's error; an abort is the run's abort.
 //
 // 408 is a request timeout: a model farm behind a proxy with a time limit (LiteLLM, a firewall) ends a request
-// that runs too long, and the model is not at fault. The gateway's proxy retries 5xx and 429 for up to 15 minutes
-// (retry.go); a 408 comes after the limit and is not retried.
-var providerErrorRe = regexp.MustCompile(`^\s*(5\d\d|429|408)\b`)
+// that runs too long, and the model is not at fault. The gateway's proxy repeats a call that failed before the
+// first byte (connection error, 404, 408, 429, 500, 502, 503, 504) up to six times (retry.go, issue #282); an error
+// that still reaches pi after that is the provider's: 404 counts too, because a model farm's router answered with
+// it for a moment (28 Nov 2026) while its model list was gone as well.
+var providerErrorRe = regexp.MustCompile(`^\s*(5\d\d|429|408|404)\b`)
 
 // streamCutReason decides whether an error end that matches no provider error is a response stream that the
 // provider side cut off: the chat's last recorded model call was answered with status 200 but never came to its

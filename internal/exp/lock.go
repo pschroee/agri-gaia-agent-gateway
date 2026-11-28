@@ -77,6 +77,7 @@ type Environment struct {
 	InstructionSHA256 string            `json:"instruction_sha256"`
 	APIIndexSHA256    string            `json:"api_index_sha256"`
 	InferenceRuntime  string            `json:"inference_runtime,omitempty"` // #237: AGW_INFERENCE_RUNTIME
+	LLMRetry          string            `json:"llm_retry,omitempty"`         // repetition policy of the LLM proxy (AGW_LLM_RETRY_*)
 	ImagesPi          []string          `json:"images_pi"`
 	ImagesExec        []string          `json:"images_exec"`
 	Slots             []EnvironmentSlot `json:"slots"`

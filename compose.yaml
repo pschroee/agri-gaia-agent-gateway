@@ -160,6 +160,11 @@ services:
       AGW_LLM_API: ${AGW_LLM_API:-}
       AGW_LLM_CONTEXT_WINDOW: ${AGW_LLM_CONTEXT_WINDOW:-}
       AGW_LLM_MAX_TOKENS: ${AGW_LLM_MAX_TOKENS:-}
+      # Repetition of a failed upstream call of an experiment run (defaults: 6 times, 10 s doubling up to 240 s, 10 min in all).
+      AGW_LLM_RETRY_MAX: ${AGW_LLM_RETRY_MAX:-}
+      AGW_LLM_RETRY_BASE: ${AGW_LLM_RETRY_BASE:-}
+      AGW_LLM_RETRY_CAP: ${AGW_LLM_RETRY_CAP:-}
+      AGW_LLM_RETRY_BUDGET: ${AGW_LLM_RETRY_BUDGET:-}
       AGW_LLM_INPUT: ${AGW_LLM_INPUT:-}
       AGW_LLM_THINKING: ${AGW_LLM_THINKING:-}
       AGW_LLM_TAGS: ${AGW_LLM_TAGS:-}

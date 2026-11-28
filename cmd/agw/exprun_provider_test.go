@@ -55,6 +55,18 @@ func TestEndReason408(t *testing.T) {
 	}
 }
 
+// Issue #282: a 404 of the model farm's router is a provider error too (28 Nov 2026), text with 404 inside is not.
+func TestEndReason404(t *testing.T) {
+	st, r := endOf(`{"stopReason":"error","errorMessage":"404 page not found"}`)
+	if st != "error" || !strings.HasPrefix(r, "provider_error: 404") {
+		t.Fatalf("%s %q", st, r)
+	}
+	st, r = endOf(`{"stopReason":"error","errorMessage":"file 404.txt not found"}`)
+	if st != "error" || strings.HasPrefix(r, "provider_error") {
+		t.Fatalf("%s %q", st, r)
+	}
+}
+
 // Issue #279: an error end after a response that was answered with 200 but never came to its end is a cut
 // response stream, which is the provider side's and not the model's, unless a run limit caused the end.
 func TestEndReasonStreamCut(t *testing.T) {
