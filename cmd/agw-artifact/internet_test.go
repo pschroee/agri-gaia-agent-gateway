@@ -30,7 +30,7 @@ func TestParseInternetArgs(t *testing.T) {
 			internetCmd{Action: internetRequest, Kind: "domains", Domains: []string{"a.example.org", "b.example.org"}, Reason: "download the archive", Minutes: 45, MB: 800}},
 		{[]string{"domains", "--mb", "5", "a.example.org", "download"}, internetCmd{Action: internetRequest, Kind: "domains", Domains: []string{"a.example.org"}, Reason: "download", MB: 5}},
 		// the gateway splits the list itself (extras may hold commas)
-		{[]string{"packages", "pip:torch==2.5.1,npm:left-pad", "train a model"}, internetCmd{Action: internetRequest, Kind: "packages", Packages: []string{"pip:torch==2.5.1,npm:left-pad"}, Reason: "train a model"}},
+		{[]string{"packages", "pip:torch==2.5.1,npm:left-pad", "train a model"}, internetCmd{Action: internetRequest, Kind: "packages", Packages: []string{"pip:torch==2.5.1", "npm:left-pad"}, Reason: "train a model"}},
 		{[]string{"full", "--", "-v output needed"}, internetCmd{Action: internetRequest, Kind: "full", Reason: "-v output needed"}},
 		{[]string{"full", "clone over ssh", "--minutes", "90"}, internetCmd{Action: internetRequest, Kind: "full", Reason: "clone over ssh", Minutes: 90}},
 		{[]string{"off"}, internetCmd{Action: internetOff}},
@@ -234,5 +234,49 @@ func TestInternetHelpWithoutKind(t *testing.T) {
 	out := captureStderr(t, func() { code, _ = internet(nil, nil) })
 	if code != exitUsage || !strings.Contains(out, "agw-internet full") || !strings.Contains(out, "error:") {
 		t.Errorf("exit %d stderr: %q", code, out)
+	}
+}
+
+// Qwen pilot (N2): a list written with spaces after the commas reaches the CLI as one word per entry. It is read as
+// one list, not as its first entry plus a reason (issue #283). The wording follows the calls of grants 54, 58 and 62.
+func TestParseInternetArgsPackageListWithSpaces(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args []string
+		want []string
+		why  string
+	}{
+		{"grant 54/58", []string{"packages", "pip:onnxruntime,", "pip:numpy,", "pip:av", "opencv", "for", "video", "frames"},
+			[]string{"pip:onnxruntime", "pip:numpy", "pip:av"}, "opencv for video frames"},
+		{"grant 62", []string{"packages", "pip:ultralytics,", "pip:scipy,", "pip:matplotlib,", "pip:pandas", "YOLO", "training"},
+			[]string{"pip:ultralytics", "pip:scipy", "pip:matplotlib", "pip:pandas"}, "YOLO training"},
+		{"one quoted word", []string{"packages", "pip:a, pip:b", "reason"}, []string{"pip:a", "pip:b"}, "reason"},
+		{"comma at the start of the next word", []string{"packages", "pip:a", ",pip:b", "reason"}, []string{"pip:a", "pip:b"}, "reason"},
+		{"no spaces", []string{"packages", "pip:a,pip:b", "reason"}, []string{"pip:a", "pip:b"}, "reason"},
+		{"extras keep their comma", []string{"packages", "pip:torch[a,b],", "npm:left-pad@1.0.0", "reason"}, []string{"pip:torch[a,b]", "npm:left-pad@1.0.0"}, "reason"},
+	} {
+		got, err := parseInternetArgs(c.args)
+		if err != nil || !reflect.DeepEqual(got.Packages, c.want) || got.Reason != c.why {
+			t.Errorf("%s: packages %q reason %q err %v, want %q / %q", c.name, got.Packages, got.Reason, err, c.want, c.why)
+		}
+	}
+}
+
+// An unclear list is an error, never a silently shortened list (issue #283).
+func TestParseInternetArgsPackageListErrors(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"comma at the end, no reason", []string{"packages", "pip:a,"}, "empty entry"},
+		{"double comma", []string{"packages", "pip:a,,pip:b", "reason"}, "empty entry"},
+		{"reason after a comma", []string{"packages", "pip:a,", "needed", "for", "x"}, "is not a package list"},
+		{"entry without ecosystem", []string{"packages", "pip:a,", "scipy", "reason"}, "is not a package list"},
+	} {
+		_, err := parseInternetArgs(c.args)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
 	}
 }

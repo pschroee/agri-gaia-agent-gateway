@@ -1754,3 +1754,37 @@ func TestDryRunCountsRunsPerCell(t *testing.T) {
 		}
 	}
 }
+
+// The retry policy of the LLM proxy belongs to the environment of a run; `agw exp environment` shows it in both forms.
+func TestExpEnvironmentShowsLLMRetry(t *testing.T) {
+	t.Setenv("AGW_EXP_API_TOKEN", "exp-key")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"gateway_version":"v","llm_retry":"attempts=3 backoff=2s","slots":[]}`)
+	}))
+	defer srv.Close()
+	code, out, errw := runAgw(t, "exp", "environment", "--url", srv.URL)
+	if code != 0 || !strings.Contains(out, "llm retry: attempts=3 backoff=2s") {
+		t.Fatalf("text: exit %d, out %q, err %q", code, out, errw)
+	}
+	code, out, errw = runAgw(t, "--json", "exp", "environment", "--url", srv.URL)
+	if code != 0 || !strings.Contains(out, `"llm_retry": "attempts=3 backoff=2s"`) {
+		t.Fatalf("json: exit %d, out %q, err %q", code, out, errw)
+	}
+}
+
+// The closing line of a run counts tokens like the limit and the progress line: under the output basis the output
+// alone, with the input next to it.
+func TestRunClosingLineTokensFollowTheBasis(t *testing.T) {
+	api := newFakeExpAPI()
+	api.detailHook = tokenHook(agwclient.Tokens{Input: 200, Output: 100, CacheRead: 90000, Total: 90300})
+	r, out, errw := newTestRunner(t, api)
+	r.plan.Limits.MaxTokens = 30000
+	r.plan.Limits.TokenBasis = exp.TokenBasisOutput
+	if err := r.run(context.Background()); err != nil {
+		t.Fatalf("run: %v (%s)", err, errw.String())
+	}
+	if !strings.Contains(out.String(), "tokens 100 (output only; input 200, +90000 cache reads)") {
+		t.Fatalf("closing line: %s", out.String())
+	}
+}

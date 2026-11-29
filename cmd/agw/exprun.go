@@ -796,8 +796,8 @@ func (r *expRunner) execute(ctx context.Context, pr expPlannedRun, id string, pr
 		return expOutcome{}, kindErr(kindAPI, fmt.Errorf("%s: ending the run failed: %w", pr.Key, err))
 	}
 	ended := r.now()
-	fmt.Fprintf(r.out, "run %s %s pass=%s chat=%s %s tokens %d (+%d cache reads)\n", pr.Key, status, passText, shortID(chat.ID),
-		roundDuration(ended.Sub(started)), det.Chat.Tokens.Input+det.Chat.Tokens.Output, det.Chat.Tokens.CacheRead)
+	fmt.Fprintf(r.out, "run %s %s pass=%s chat=%s %s %s\n", pr.Key, status, passText, shortID(chat.ID),
+		roundDuration(ended.Sub(started)), runTokensText(r.plan.Limits, det.Chat))
 	if reason != "" && status != "done" {
 		fmt.Fprintf(r.errw, "  %s\n", reason)
 	}
@@ -1545,6 +1545,15 @@ func (r *expRunner) seedRun(ctx context.Context, pr expPlannedRun, id string, ta
 		return nil
 	}
 	return objects, release, nil
+}
+
+// runTokensText is the token part of the closing line of a run. The number is the one the limit and the progress
+// line count (chatTokensUsed); under the output basis the input stands next to it, not inside it.
+func runTokensText(lim exp.Limits, c agwclient.Chat) string {
+	if lim.Basis() == exp.TokenBasisOutput {
+		return fmt.Sprintf("tokens %d (output only; input %d, +%d cache reads)", chatTokensUsed(lim, c), c.Tokens.Input, c.Tokens.CacheRead)
+	}
+	return fmt.Sprintf("tokens %d (+%d cache reads)", chatTokensUsed(lim, c), c.Tokens.CacheRead)
 }
 
 // tokenBasisText names what the token limit counts, for messages.

@@ -366,3 +366,28 @@ func TestTrainTemplateBlocked(t *testing.T) {
 		}
 	}
 }
+
+// A name with a slash (the owner written in front, <user>/<name>) is refused before anything is read, with the form
+// that works (Qwen pilot, F2): the owner is the one of the model, the tool never takes it from the agent.
+func TestBuildInferenceImageNameWithSlash(t *testing.T) {
+	tool := mustLookup(t, "build-image")
+	for _, name := range []string{"agent-test/mnist-triton", "other/mnist-triton"} {
+		s := &stepsDoer{answers: buildAnswers()}
+		args := strings.Replace(buildArgs, `"mnist-triton"`, `"`+name+`"`, 1)
+		_, refused, err := tool.Run(context.Background(), json.RawMessage(args), s.do)
+		if (err == nil && !strings.Contains(refused, "must not contain a slash")) || (err != nil && !strings.Contains(err.Error(), "must not contain a slash")) ||
+			!strings.Contains(refused+errText(err), "<owner>/mnist-triton") {
+			t.Errorf("%s: refused=%q err=%v", name, refused, err)
+		}
+		if len(s.calls) != 0 {
+			t.Errorf("%s: calls: %v", name, s.calls)
+		}
+	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
