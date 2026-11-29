@@ -458,6 +458,7 @@ type ExpEnvironment struct {
 	InstructionSHA256 string               `json:"instruction_sha256"`
 	APIIndexSHA256    string               `json:"api_index_sha256"`
 	InferenceRuntime  string               `json:"inference_runtime,omitempty"` // #237
+	LLMRetry          string               `json:"llm_retry,omitempty"`         // repetition policy of the LLM proxy (AGW_LLM_RETRY_*)
 	ImagesPi          []string             `json:"images_pi"`
 	ImagesExec        []string             `json:"images_exec"`
 	Slots             []ExpEnvironmentSlot `json:"slots"`

@@ -230,7 +230,9 @@ Ask for the narrowest kind; the user sees the kind, the list and the limits and 
                                                           at most 10); a redirect to another host is blocked
                                                           until you ask for that host too
   agw-internet packages <pip:name[==ver]|npm:name[@ver][,…]> "<reason>"
-                                                          pip and npm packages, ends when they are installed
+                                                          pip and npm packages, ends when they are installed;
+                                                          separate them with commas (a space after a comma is
+                                                          fine), the reason comes after the whole list
   agw-internet full "<reason>" [--minutes N] [--mb N]     everything, as the last resort
   agw-internet status                                     list the active grants with their limits
   agw-internet off [<grant id>]                           end one grant or all (no approval)
@@ -314,6 +316,48 @@ func listProblem(kind, s string) string {
 	return ""
 }
 
+// splitOutsideBrackets cuts s at the commas that are not inside [...] (pip extras may say [a,b]).
+func splitOutsideBrackets(s string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i, r := range s {
+		switch {
+		case r == '[':
+			depth++
+		case r == ']' && depth > 0:
+			depth--
+		case r == ',' && depth == 0:
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, s[start:])
+}
+
+// packageList reads the package list at the start of words and says how many words it took. A list may be written
+// with spaces after the commas (pip:a, pip:b, pip:c): the shell then hands over one word per entry, so a word that
+// ends in a comma, or the word after one that starts with a comma, continues the list. Entries are cut at the commas
+// and trimmed. An empty entry (a stray comma) or an entry that is not ecosystem:name is an error, never dropped
+// silently, because the words that follow would otherwise become the reason without any notice (issue #283).
+func packageList(words []string) (list []string, used int, err error) {
+	cur := strings.TrimSpace(words[0])
+	used = 1
+	for used < len(words) && (strings.HasSuffix(cur, ",") || strings.HasPrefix(strings.TrimSpace(words[used]), ",")) {
+		cur += " " + strings.TrimSpace(words[used])
+		used++
+	}
+	for _, e := range splitOutsideBrackets(cur) {
+		if e = strings.TrimSpace(e); e == "" {
+			return nil, 0, fmt.Errorf(`packages: "%s" has an empty entry (a comma without a package); write pip:a,pip:b or pip:a, pip:b, with no comma at the end and the reason after the list`, shortText(cur))
+		} else if msg := listProblem("packages", e); msg != "" {
+			return nil, 0, errors.New(msg)
+		} else {
+			list = append(list, e)
+		}
+	}
+	return list, used, nil
+}
+
 // parseInternetArgs reads a command line: a kind with its list and a reason, status, off [<grant id>] or help.
 // --minutes and --mb may stand anywhere; everything after "--" is the reason.
 func parseInternetArgs(args []string) (internetCmd, error) {
@@ -387,16 +431,18 @@ func parseInternetArgs(args []string) (internetCmd, error) {
 		if len(words) == 0 {
 			return c, fmt.Errorf("%s needs a list first", c.Kind)
 		}
-		if msg := listProblem(c.Kind, words[0]); msg != "" {
-			return c, errors.New(msg)
-		}
 		var list []string
 		if c.Kind == "packages" {
-			// The gateway splits the list itself: extras may contain commas (pip:torch[a,b]).
-			if e := strings.TrimSpace(words[0]); e != "" {
-				list = []string{e}
+			var used int
+			var err error
+			if list, used, err = packageList(words); err != nil {
+				return c, err
 			}
+			words = words[used-1:] // the common step below drops the first word
 		} else {
+			if msg := listProblem(c.Kind, words[0]); msg != "" {
+				return c, errors.New(msg)
+			}
 			for _, e := range strings.Split(words[0], ",") {
 				if e = strings.TrimSpace(e); e != "" {
 					list = append(list, e)

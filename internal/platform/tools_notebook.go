@@ -465,10 +465,13 @@ var notebookLog = Tool{
 
 var notebookFetch = Tool{
 	Name: "notebook_fetch", CLI: "notebook-fetch",
-	Desc: "Copies a result file of a run (at most 64 MB) into the sandbox under /workspace/notebook/<run_id>/; " +
-		"upload a model or files from there with {{tool:upload_model}} and {{tool:upload_dataset}}. With inline the file is " +
+	Desc: "Copies a result file of a run (at most 64 MB) into the sandbox as /workspace/notebook/<run_id>/<file name>; " +
+		"only the file name is kept, not the folders of the path (results/frames/a.png lands as /workspace/notebook/<run_id>/a.png). " +
+		"Upload a model or files from there with {{tool:upload_model}} and {{tool:upload_dataset}}. With inline the file is " +
 		"returned in the answer instead: a text file up to 64 KiB as text, a PNG, JPEG, GIF or WebP image up to 4 MB as an image " +
-		"(nothing is copied; larger or other files are fetched without inline).",
+		"(nothing is copied; larger or other files are fetched without inline). Only the chat tool shows an image; on the " +
+		"command line (agw-platform) inline works for text files only: an image is refused there, so fetch it without inline " +
+		"and view it from the sandbox.",
 	Params: []Param{
 		{Name: "run_id", Type: "string", Required: true, Desc: "id of the run (r<date>-<hex>, from {{tool:notebook_run}})"},
 		{Name: "path", Type: "string", Required: true, Desc: "path of the file inside the run directory, e.g. model.onnx or out/model.onnx"},

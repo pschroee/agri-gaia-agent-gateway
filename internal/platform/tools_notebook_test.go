@@ -317,3 +317,17 @@ func TestNotebookPathRefusedForRawCalls(t *testing.T) {
 		}
 	}
 }
+
+// The description of notebook_fetch tells what the tool does: the file lands flat under the run directory, and the
+// command line shows no image (Qwen pilot, N4 and N5).
+func TestNotebookFetchDescription(t *testing.T) {
+	tool := mustLookup(t, "notebook-fetch")
+	for _, want := range []string{
+		"/workspace/notebook/<run_id>/<file name>", "only the file name is kept", "lands as /workspace/notebook/<run_id>/a.png",
+		"on the command line (agw-platform) inline works for text files only", "fetch it without inline",
+	} {
+		if !strings.Contains(tool.Desc, want) {
+			t.Errorf("description lacks %q: %s", want, tool.Desc)
+		}
+	}
+}

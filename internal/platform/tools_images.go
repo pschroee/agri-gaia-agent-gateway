@@ -263,6 +263,9 @@ func imageArgs(a Args) (name, tag, arch string, err error) {
 	if name, err = requiredStr(a, "name"); err != nil {
 		return "", "", "", err
 	}
+	if strings.Contains(name, "/") {
+		return "", "", "", fmt.Errorf("name %q must not contain a slash: give the name only, the repository is the owner of the model, then /name (name %q gives <owner>/%s)", name, name[strings.LastIndex(name, "/")+1:], name[strings.LastIndex(name, "/")+1:])
+	}
 	if !imageNameRe.MatchString(name) || len(name) > 64 {
 		return "", "", "", fmt.Errorf("name %q is not valid (lowercase letters, digits and . _ -, at most 64 characters)", name)
 	}
