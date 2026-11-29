@@ -76,6 +76,10 @@ func run() error {
 	}
 	// The catalogue the orchestrator runs with: models.json, the provider built from AGW_LLM_* and the default
 	// model from AGW_MODEL. Every mistyped setting stops the start here, with a message that names it.
+	retry, err := llmproxy.RetryConfigFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	cat, err := config.LoadEffectiveCatalog(env.CatalogPath, os.Getenv)
 	if err != nil {
 		return err
@@ -468,11 +472,14 @@ func run() error {
 	// X8: read the identity of this build once; the experiment environment endpoint and the lock check
 	// report it.
 	environment := api.BuildEnvironment(env, cat)
+	environment.LLMRetry = retry.String()
 	apiSrv := &http.Server{Addr: env.HTTPAddr, Handler: (&api.Server{M: m, Pool: p, Cat: cat, Env: env, Web: webFS, Blocked: blocked, Token: env.APIToken, AllowedHosts: env.AllowedHosts,
 		OIDC: auth, FrameAncestors: env.FrameAncestors, Platform: plat, ExpFixtures: expFixtures,
 		ExpAPIToken: env.ExpAPIToken, ExpAccount: expAccount, Environment: environment, APIIndex: apiIndex}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 64 << 10, BaseContext: func(net.Listener) context.Context { return baseCtx }}
 	proxy := llmproxy.New(cat)
+	proxy.SetRetry(retry)
+	slog.Info("LLM proxy: repetition of failed calls of experiment runs", "policy", retry.String())
 	proxy.SetRecorder(m) // assignment per slot, billing, hard limit of concurrent agents
 	proxySrv := &http.Server{Addr: env.ProxyAddr, Handler: proxy,
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, MaxHeaderBytes: 64 << 10}

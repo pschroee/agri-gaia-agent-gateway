@@ -1320,9 +1320,20 @@ too late for the answer) and above half of the window; `agw exp validate` checks
 before, estimated tokens after, usage of the summary), and `agw exp run` writes one line per compaction to the run log.
 
 `agw exp run` books a run that ends in an error as a **provider error** (`provider_error: …`) when the proxy in
-front of the model ended it: status 5xx, 429 or 408 in pi's message, or a response stream that the provider side
+front of the model ended it: status 5xx, 429, 408 or 404 in pi's message, or a response stream that the provider side
 cut off (the chat's last recorded call has status 200 and `complete: false`, and no run limit caused the end:
 `provider_error: response stream ended early`).
+
+**Repeated model calls (issue #282).** For experiment runs the LLM proxy repeats a call that failed before the first
+byte of the answer (connection error or timeout, or the status 404, 408, 429, 500, 502, 503, 504, 529), for every
+provider alike. A `Retry-After` or rate-limit reset header counts if it is not longer than the longest wait. Nothing
+is repeated once an answer has started. Defaults: at most 6 repetitions, waits of 10, 20, 40, 80, 160 and 240 s
+(about 9 minutes in all, never more than the budget of 10 minutes). Settings: `AGW_LLM_RETRY_MAX` (0 turns it off),
+`AGW_LLM_RETRY_BASE`, `AGW_LLM_RETRY_CAP`, `AGW_LLM_RETRY_BUDGET` (durations such as `10s`); the effective policy is
+`llm_retry` of `GET /api/exp/environment` and a line of the start log. The call that finally goes through (or fails)
+is recorded once, with its own tokens and cost only; `request_meta.retries` lists the repeated attempts
+(`status`, `wait_ms`, `error` when there was no answer) and `request_meta.retry_wait_ms` their total wait, which is
+part of the call's `duration_ms`. If every attempt fails without an answer, a call with status 502 carries the attempts.
 
 ## Attachments to messages
 

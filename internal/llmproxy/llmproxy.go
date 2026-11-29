@@ -42,6 +42,8 @@ type Proxy struct {
 	cat *config.Catalog
 	sem chan struct{}
 	rec Recorder
+	// retry: repetition of calls that failed before the first byte (experiment runs only), see retry.go.
+	retry RetryConfig
 
 	mu       sync.Mutex
 	inFlight map[string]int // per chat
@@ -51,8 +53,11 @@ type Proxy struct {
 // nothing is recorded and the origin is not checked.
 func (p *Proxy) SetRecorder(r Recorder) { p.rec = r }
 
+// SetRetry sets the policy for repeating failed upstream calls of experiment runs (default: DefaultRetry).
+func (p *Proxy) SetRetry(c RetryConfig) { p.retry = c }
+
 func New(cat *config.Catalog) *Proxy {
-	return &Proxy{cat: cat, sem: make(chan struct{}, maxConcurrent), inFlight: map[string]int{}}
+	return &Proxy{cat: cat, sem: make(chan struct{}, maxConcurrent), retry: DefaultRetry(), inFlight: map[string]int{}}
 }
 
 // enter counts a running call of the chat; false if the limit is reached.
@@ -380,8 +385,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	started := time.Now()
 	var transport http.RoundTripper
+	var rt *retryTransport
 	if att.Experiment {
-		transport = &retryTransport{base: http.DefaultTransport, body: func() io.ReadCloser { return io.NopCloser(bytes.NewReader(body)) }, log: provID}
+		rt = &retryTransport{base: http.DefaultTransport, body: func() io.ReadCloser { return io.NopCloser(bytes.NewReader(body)) },
+			log: provID, cfg: p.retry, chat: chatID}
+		transport = rt
 	}
 	rp := &httputil.ReverseProxy{
 		Transport: transport,
@@ -399,6 +407,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			m := newMeter(prov.API)
 			status := resp.StatusCode
+			requestMeta := metaWithRetries(requestMeta, rt)
 			resp.Body = &meteredBody{ReadCloser: resp.Body, m: m, done: func(c Call) {
 				c.ChatID, c.SlotID, c.SourceIP, c.Status = chatID, slotID, srcIP, status
 				c.Model = provID + "/" + model
@@ -446,6 +455,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			slog.Error("LLM proxy: upstream error", "provider", provID, "error", err)
+			if p.rec != nil && rt != nil && len(rt.Retries) > 0 {
+				// Every attempt failed without an answer: keep the attempts with a call of status 502, so the
+				// run's record shows what the proxy did.
+				c := Call{ChatID: chatID, SlotID: slotID, SourceIP: srcIP, Status: http.StatusBadGateway, Model: provID + "/" + model,
+					Temperature: sentTemp, Seed: sentSeed, RequestMeta: metaWithRetries(requestMeta, rt), StartedAt: started,
+					Duration: time.Since(started), RequestBytes: int64(len(body))}
+				c.DurationMs = c.Duration.Milliseconds()
+				p.rec.Record(c)
+			}
 			deny(w, http.StatusBadGateway, "upstream not reachable")
 		},
 	}
