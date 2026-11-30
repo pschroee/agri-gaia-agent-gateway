@@ -368,3 +368,27 @@ func TestSettingsForCompactReserve(t *testing.T) {
 		}
 	}
 }
+
+// V1 (decision of the main session, 30.11.2026): every experiment slot loads keep-task.ts, in every binding and with
+// or without a compaction reserve; product slots do not.
+func TestPiArgsKeepTaskInExperimentSlots(t *testing.T) {
+	for _, base := range []string{"cli", "mcp", "api", "cli,mcp"} {
+		for _, v := range []string{toolset.ExperimentVariant(base, false), toolset.ExperimentVariant(base, true),
+			toolset.WithCompactReserve(toolset.ExperimentVariant(base, false), 45000)} {
+			args, err := PiArgs(v, "edgefarm", "m")
+			if err != nil {
+				t.Fatalf("%s: %v", v, err)
+			}
+			if !strings.Contains(strings.Join(args, " "), "-e "+keepTaskExt) {
+				t.Errorf("%s without keep-task.ts: %v", v, args)
+			}
+		}
+		args, err := PiArgs(base, "edgefarm", "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.Join(args, " "), "keep-task") {
+			t.Errorf("product slot %s loads keep-task.ts", base)
+		}
+	}
+}

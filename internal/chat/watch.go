@@ -687,11 +687,42 @@ func (m *Manager) noteJobEnd(ctx context.Context, j store.WatchJob, st *store.Pl
 		m.wakeForNote(j.ChatID, finalOf)
 		return
 	}
+	if j.PlanID == "" && m.wakesOutsidePlan(j.ChatID) {
+		m.wakeForJob(j.ChatID, j.ID)
+		return
+	}
 	if !wake || j.PlanID == "" {
 		m.wakeIfLive(j.ChatID)
 		return
 	}
 	m.wakeForNote(j.ChatID, j.PlanID)
+}
+
+// wakesOutsidePlan says whether the end of a job outside a plan may wake the resting chat: only in an experiment
+// run (decision R2 of the main session, 30.11.2026, for all models alike). The answer of the call that started the
+// job asks the agent to end its turn (outsidePlanNote), and nobody writes in an experiment: a chat that rested after
+// AGW_IDLE_TIMEOUT while an image build or a training ran longer stood still until the run's duration limit (the
+// pilot run of 29.11.2026 for 4 h 15 min). A product chat stays as it was (#212): the user's next message delivers
+// the note. The wake-up counts against AGW_AUTO_TURNS_MAX like every turn without the user.
+func (m *Manager) wakesOutsidePlan(chatID string) bool {
+	_, exp, _ := m.chatGate(chatID)
+	return exp != nil
+}
+
+// wakeForJob hands the note about the end of a job outside a plan to the agent of an experiment run: at once to a
+// live chat that is not working, and to a resting one after resuming it (the same path as wakeForNote).
+func (m *Manager) wakeForJob(chatID, jobID string) {
+	m.mu.Lock()
+	l := m.live[chatID]
+	busy := m.sending[chatID] || (l != nil && (l.running || l.compacting))
+	m.mu.Unlock()
+	if l != nil {
+		if !busy {
+			m.deliverQueue(chatID, l)
+		}
+		return
+	}
+	m.wakeDormantFor(chatID, "wake-up by a finished job outside a plan", "job", jobID)
 }
 
 // isSearchTrialJob reports whether a trial of a search ran as this job: the row experiment_trials.job_id says so,
@@ -775,14 +806,19 @@ func (m *Manager) wakeIfLive(chatID string) {
 // It goes through ensureLive, the same path a resume on opening the chat takes (the SSE event "resume"
 // reports its steps to the UI); the note lies in the queue and deliverQueue hands it to pi.
 func (m *Manager) wakeDormant(chatID, planID string) {
+	m.wakeDormantFor(chatID, "wake-up by a finished plan step", "plan", planID)
+}
+
+// wakeDormantFor resumes a resting chat and delivers its queue; msg and the key/value name the cause in the log.
+func (m *Manager) wakeDormantFor(chatID, msg, key, value string) {
 	go func() {
 		ctx := context.Background()
 		l, _, err := m.ensureLive(ctx, chatID)
 		if err != nil {
-			slog.Warn("chat of a finished plan step not woken", "chat", chatID, "plan", planID, "error", err)
+			slog.Warn("resting chat not woken", "chat", chatID, "cause", msg, key, value, "error", err)
 			return
 		}
-		slog.Info("wake-up by a finished plan step", "chat", chatID, "plan", planID)
+		slog.Info(msg, "chat", chatID, key, value)
 		m.deliverQueue(chatID, l)
 	}()
 }
