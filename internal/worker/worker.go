@@ -58,6 +58,9 @@ const (
 	searxExt    = "/opt/agw/pihome/npm/node_modules/@blazer2k/searxng-suite/src/index.ts"
 	webToolsExt = "/opt/agw/ext/web-tools.ts"
 	webGateExt  = "/opt/agw/ext/web-gate.ts"
+	// keepTaskExt keeps the first user message (rights, protection instruction, prompt with its answer format) word
+	// for word in every request after a compaction; experiment slots only (decision V1, 30.11.2026).
+	keepTaskExt = "/opt/agw/ext/keep-task.ts"
 	// Messages between the main agent and the subagents of a slot (pi-intercom, tool intercom).
 	intercomExt  = "/opt/agw/pihome/npm/node_modules/pi-intercom/index.ts"
 	artifactSkil = "/opt/agw/skills/artifacts"
@@ -505,6 +508,7 @@ func piArgs(variant, provider, model, note string) ([]string, error) {
 		args = append(args, "-e", apiExt)
 	}
 	if experiment {
+		args = append(args, "-e", keepTaskExt)
 		if hidden := experimentHidden(ts, toolset.ExperimentInternet(variant)); len(hidden) > 0 {
 			args = append(args, "--exclude-tools", strings.Join(hidden, ","))
 		}

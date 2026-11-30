@@ -1274,3 +1274,65 @@ func TestLastStepNoteOfInteractivePlanWakes(t *testing.T) {
 		t.Fatalf("plan: %+v %v", pl, err)
 	}
 }
+
+// R2 (decision of the main session, 30.11.2026): in an experiment run the end of a job outside a plan wakes the
+// resting chat and delivers its note, as the end of a plan step does; the run would stand still otherwise until its
+// duration limit, because nobody writes in an experiment.
+func TestJobOutsidePlanWakesRestingExperimentChat(t *testing.T) {
+	e := setup(t)
+	allowExperiment(e)
+	ctx := context.Background()
+	f := newFakeJobs(t, e, "/tasks/7")
+	c := createExperiment(t, e, "none", NewChat{})
+	jobID, err := e.st.AddWatchJob(ctx, store.WatchJob{ChatID: c.ID, Kind: "platform_task", Ref: "7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.Suspend(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := e.m.View(ctx, c.ID); v.State != store.StateDormant {
+		t.Fatalf("the chat does not rest: %+v", v)
+	}
+	f.set("GET /tasks/7", `{"status":"completed","completion_percentage":1.0,"message":"Image built."}`)
+	runWatchersOnce(t, e)
+	if got, err := e.st.GetWatchJob(ctx, c.ID, jobID); err != nil || got.State != store.JobDone {
+		t.Fatalf("job: %+v %v", got, err)
+	}
+	waitWoken(t, e, c.ID)
+	waitFor(t, func() bool {
+		for i := 0; i < 4; i++ {
+			if a := e.agent(i); a != nil && strings.Contains(strings.Join(a.prompts(), "\n"), jobID) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// R2: a product chat keeps #212 — the end of a job outside a plan waits in the queue of the resting chat for the
+// user's next message.
+func TestJobOutsidePlanLeavesRestingProductChat(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	f := newFakeJobs(t, e, "/tasks/7")
+	c, err := e.m.Create(ctx, NewChat{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.AddWatchJob(ctx, store.WatchJob{ChatID: c.ID, Kind: "platform_task", Ref: "7"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.Suspend(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.set("GET /tasks/7", `{"status":"completed","completion_percentage":1.0}`)
+	runWatchersOnce(t, e)
+	time.Sleep(300 * time.Millisecond)
+	if v, _ := e.m.View(ctx, c.ID); v.State != store.StateDormant {
+		t.Fatalf("a product chat must not be woken by a job outside a plan: %+v", v)
+	}
+	if notes := queueNotes(t, e, c.ID, store.NoteJob); len(notes) != 1 {
+		t.Fatalf("the note waits in the queue: %+v", notes)
+	}
+}

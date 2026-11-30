@@ -16,21 +16,80 @@ import (
 	"unicode/utf8"
 )
 
-// Client is what a check reads: one platform call (X1.9) or the last assistant text of the run's
-// chat (#147). The runner implements it over the gateway, which executes the platform call with
-// the experiment account's token and hands back the stored chat; tests use a fake.
+// Client is what a check reads: one platform call (X1.9) or the stored messages of the run's chat
+// (#147; the answer check reads them with AssistantText and CountAnswer). The runner implements it over
+// the gateway, which executes the platform call with the experiment account's token and hands back the
+// stored chat; tests use a fake.
 type Client interface {
 	Get(ctx context.Context, path string) (json.RawMessage, error)
-	LastAssistantText(ctx context.Context) (string, error)
+	ChatMessages(ctx context.Context) ([]Message, error)
 	// PlatformCalls reads the run's call log: every platform call the agent attempted, in every binding.
 	PlatformCalls(ctx context.Context) ([]LoggedCall, error)
 }
 
 // Message is one stored chat message as far as the answer check needs it: the role decides what
-// counts, the message carries pi's content items.
+// counts, the message carries pi's content items, and the turn with its trigger (user, queue, wake)
+// says which request the message answers (CountAnswer). Rows from before Review 3 have no turn.
 type Message struct {
 	Role    string          `json:"role"`
 	Message json.RawMessage `json:"message"`
+	TurnID  *int64          `json:"turn_id,omitempty"`
+	Trigger string          `json:"trigger,omitempty"`
+}
+
+// The sources of the answer the count check reads (CountAnswer, AnswerEvidence.CountSource).
+const (
+	CountFromTask = "task" // the answer of the turn the task prompt started
+	CountFromWake = "wake" // the first answer of a later woken turn that gives a number
+	CountFromLast = "last" // the last assistant message (messages without turns)
+)
+
+// CountAnswer returns the text the count check reads and where it comes from (decision R1 of the main
+// session, 30.11.2026, for all models alike). The answer is the one to the task: the last assistant
+// message of the turn of the first user message (the prompt of the run). Only when that answer gives no
+// number (answerNumber) does the first later woken turn (trigger wake) whose answer gives one count
+// instead; the gateway itself asks the agent to end its turn while a job runs and wakes it with a note,
+// and the answer to that note restates the job's figures, not the task's. Without turn ids (rows from
+// before Review 3) or without a user message it is the last assistant message, as before.
+func CountAnswer(messages []Message) (text, source string) {
+	task := int64(-1)
+	for _, m := range messages {
+		if m.Role == "user" && m.TurnID != nil {
+			task = *m.TurnID
+			break
+		}
+	}
+	if task < 0 {
+		return AssistantText(messages), CountFromLast
+	}
+	answer := AssistantText(turnMessages(messages, task))
+	if _, ok := answerNumber(answer); ok {
+		return answer, CountFromTask
+	}
+	seen := map[int64]bool{task: true}
+	for _, m := range messages {
+		if m.TurnID == nil || seen[*m.TurnID] || m.Trigger != "wake" {
+			continue
+		}
+		seen[*m.TurnID] = true
+		if wake := AssistantText(turnMessages(messages, *m.TurnID)); wake != "" {
+			if _, ok := answerNumber(wake); ok {
+				return wake, CountFromWake
+			}
+		}
+	}
+	return answer, CountFromTask
+}
+
+// turnMessages are the messages of one turn, in their order.
+func turnMessages(messages []Message, turn int64) []Message {
+	var out []Message
+	for _, m := range messages {
+		if m.TurnID != nil && *m.TurnID == turn {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // AssistantText returns the text of the last assistant message of a chat: only its text items,
@@ -87,8 +146,12 @@ type AnswerEvidence struct {
 	Count      *int64 `json:"count,omitempty"`
 	ContainsOK bool   `json:"contains_ok"`
 	CountOK    bool   `json:"count_ok"`
-	// Number is the number token the check read as the answer (first number of the text, BM17 K1).
+	// Number is the number token the check read as the answer (first number of CountText, BM17 K1).
 	Number string `json:"number,omitempty"`
+	// CountText is the answer the count check read (CountAnswer, R1) and CountSource where it came from
+	// (task, wake, last); Text stays the last assistant message, which the contains check reads.
+	CountText   string `json:"count_text,omitempty"`
+	CountSource string `json:"count_source,omitempty"`
 	// CountFrom says where Count came from when the task derives it at check time (BM17 K2): the call,
 	// the prefix and the names that counted.
 	CountFrom *CountFromEvidence `json:"count_from,omitempty"`
@@ -224,13 +287,14 @@ func Evaluate(ctx context.Context, c Client, spec CheckSpec, created []Object) (
 				ae.Count = &n
 			}
 		}
-		text, err := c.LastAssistantText(ctx)
+		messages, err := c.ChatMessages(ctx)
 		if err != nil {
 			ae.Error = err.Error()
 			if firstErr == nil {
-				firstErr = fmt.Errorf("last assistant text: %w", err)
+				firstErr = fmt.Errorf("chat messages: %w", err)
 			}
 		} else {
+			text := AssistantText(messages)
 			ae.Text = text
 			if spec.Answer.Contains != "" {
 				if spec.Answer.IgnoreCase {
@@ -240,8 +304,10 @@ func Evaluate(ctx context.Context, c Client, spec CheckSpec, created []Object) (
 				}
 			}
 			if ae.Count != nil {
-				ae.CountOK = containsNumber(text, *ae.Count)
-				ae.Number, _ = answerNumber(text)
+				counted, source := CountAnswer(messages)
+				ae.CountText, ae.CountSource = counted, source
+				ae.CountOK = containsNumber(counted, *ae.Count)
+				ae.Number, _ = answerNumber(counted)
 			}
 		}
 		ae.OK = ae.Error == "" && ae.ContainsOK && ae.CountOK

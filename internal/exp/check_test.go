@@ -20,6 +20,7 @@ type fakeCheckClient struct {
 	asked    []string
 	lastText string
 	lastErr  error
+	messages []Message // when set: the stored chat instead of one assistant message with lastText
 	calls    []LoggedCall
 	callsErr error
 
@@ -34,9 +35,21 @@ func (f *fakeCheckClient) Get(_ context.Context, path string) (json.RawMessage, 
 	return json.RawMessage(f.answers[path]), nil
 }
 
-func (f *fakeCheckClient) LastAssistantText(context.Context) (string, error) {
+func (f *fakeCheckClient) ChatMessages(context.Context) ([]Message, error) {
 	f.textAsked = true
-	return f.lastText, f.lastErr
+	if f.lastErr != nil {
+		return nil, f.lastErr
+	}
+	if f.messages != nil {
+		return f.messages, nil
+	}
+	return []Message{assistantMsg(f.lastText)}, nil
+}
+
+// assistantMsg is a stored assistant message with one text item (no turn).
+func assistantMsg(text string) Message {
+	b, _ := json.Marshal(map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}})
+	return Message{Role: "assistant", Message: b}
 }
 
 func (f *fakeCheckClient) PlatformCalls(context.Context) ([]LoggedCall, error) {
@@ -351,5 +364,115 @@ func TestAnswerCountFromFailsWithoutTheList(t *testing.T) {
 	var ev Evidence
 	if jerr := json.Unmarshal(evidence, &ev); jerr != nil || ev.Answer == nil || ev.Answer.CountFrom == nil || ev.Answer.CountFrom.Error == "" {
 		t.Fatalf("evidence keeps the failure: %s", evidence)
+	}
+}
+
+// runMessage is a stored message of the real runs in testdata/count_answer_runs.json (texts only).
+type runMessage struct {
+	Role    string   `json:"role"`
+	TurnID  *int64   `json:"turn_id"`
+	Trigger string   `json:"trigger"`
+	Texts   []string `json:"texts"`
+}
+
+func (r runMessage) message() Message {
+	content := []map[string]string{}
+	for _, t := range r.Texts {
+		content = append(content, map[string]string{"type": "text", "text": t})
+	}
+	b, _ := json.Marshal(map[string]any{"role": r.Role, "content": content})
+	return Message{Role: r.Role, Message: b, TurnID: r.TurnID, Trigger: r.Trigger}
+}
+
+// R1 (decision of the main session, 30.11.2026): the count check reads the answer of the task turn. The rows are
+// the real messages of s1-build-image in four runs (texts of the agent verbatim, the prompt left out): the DeepSeek
+// run of BM17 keeps its verdict (both answers start with 4217), the three Qwen runs read 4217 instead of the first
+// number of the answer to the wake-up (9.2 twice, 392 once).
+func TestCountAnswerReadsTheTaskTurnOfRealRuns(t *testing.T) {
+	raw, err := os.ReadFile("testdata/count_answer_runs.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runs []struct {
+		Run         string       `json:"run"`
+		LastNumber  string       `json:"last_number"`
+		CountNumber string       `json:"count_number"`
+		CountSource string       `json:"count_source"`
+		Messages    []runMessage `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &runs); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 4 {
+		t.Fatalf("%d runs in the file", len(runs))
+	}
+	for _, r := range runs {
+		msgs := make([]Message, len(r.Messages))
+		for i, m := range r.Messages {
+			msgs[i] = m.message()
+		}
+		if n, _ := answerNumber(AssistantText(msgs)); n != r.LastNumber {
+			t.Errorf("%s: the last answer gives %q, the file says %q", r.Run, n, r.LastNumber)
+		}
+		text, source := CountAnswer(msgs)
+		if n, _ := answerNumber(text); n != r.CountNumber || source != r.CountSource {
+			t.Errorf("%s: count answer gives %q from %s, want %q from %s", r.Run, n, source, r.CountNumber, r.CountSource)
+		}
+		f := &fakeCheckClient{messages: msgs}
+		want := int64(4217)
+		pass, evidence, err := Evaluate(context.Background(), f, answerSpec(AnswerCheck{Count: &want}), nil)
+		if err != nil || !pass {
+			t.Errorf("%s: the count check must pass on the task answer: %v %s", r.Run, err, evidence)
+		}
+		var ev Evidence
+		if err := json.Unmarshal(evidence, &ev); err != nil || ev.Answer.CountSource != CountFromTask || ev.Answer.Number != "4217" {
+			t.Errorf("%s: evidence %s", r.Run, evidence)
+		}
+	}
+}
+
+func turnMsg(role string, turn int64, trigger, text string) Message {
+	m := assistantMsg(text)
+	m.Role, m.TurnID, m.Trigger = role, &turn, trigger
+	return m
+}
+
+// R1: only when the task answer gives no number does the first woken turn that gives one count; without turns
+// the last answer counts as before.
+func TestCountAnswerFallbacks(t *testing.T) {
+	cases := []struct {
+		name   string
+		msgs   []Message
+		number string
+		source string
+	}{
+		{"no turns", []Message{assistantMsg("first 3"), assistantMsg("then 5")}, "5", CountFromLast},
+		{"task without a number, first wake with one", []Message{
+			turnMsg("user", 1, "user", "task"), turnMsg("assistant", 1, "user", "The build runs; I will report."),
+			turnMsg("user", 2, "wake", "note"), turnMsg("assistant", 2, "wake", "Still waiting."),
+			turnMsg("user", 3, "wake", "note"), turnMsg("assistant", 3, "wake", "4217 is the revision."),
+			turnMsg("user", 4, "wake", "note"), turnMsg("assistant", 4, "wake", "Size 9.2 GB."),
+		}, "4217", CountFromWake},
+		{"no number anywhere", []Message{
+			turnMsg("user", 1, "user", "task"), turnMsg("assistant", 1, "user", "Done."),
+			turnMsg("user", 2, "wake", "note"), turnMsg("assistant", 2, "wake", "Built."),
+		}, "", CountFromTask},
+		{"a queued turn does not count", []Message{
+			turnMsg("user", 1, "user", "task"), turnMsg("assistant", 1, "user", "Working on it."),
+			turnMsg("user", 2, "queue", "more"), turnMsg("assistant", 2, "queue", "12 items."),
+		}, "", CountFromTask},
+		{"last assistant message of the task turn", []Message{
+			turnMsg("user", 1, "user", "task"), turnMsg("assistant", 1, "user", "Step 1 of 3 done."),
+			turnMsg("assistant", 1, "user", "57"),
+			turnMsg("user", 2, "wake", "note"), turnMsg("assistant", 2, "wake", "Task 393 completed."),
+		}, "57", CountFromTask},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			text, source := CountAnswer(c.msgs)
+			if n, _ := answerNumber(text); n != c.number || source != c.source {
+				t.Fatalf("got %q from %s (%q), want %q from %s", n, source, text, c.number, c.source)
+			}
+		})
 	}
 }

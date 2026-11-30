@@ -1128,18 +1128,18 @@ func (c expRunnerCheck) Get(ctx context.Context, path string) (json.RawMessage, 
 	return json.RawMessage(res.Body), nil
 }
 
-// LastAssistantText reads the stored chat and returns the text of its last assistant message
-// (#147). Tool outputs, thinking, tool calls and system notes are not part of it.
-func (c expRunnerCheck) LastAssistantText(ctx context.Context) (string, error) {
+// ChatMessages reads the stored chat (#147): role, pi's message, turn and trigger of every message. The
+// answer check takes the last assistant text and the answer to the task out of them (exp.CountAnswer).
+func (c expRunnerCheck) ChatMessages(ctx context.Context) ([]exp.Message, error) {
 	detail, err := c.api.Chat(ctx, c.chat)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	messages := make([]exp.Message, len(detail.Messages))
 	for i, m := range detail.Messages {
-		messages[i] = exp.Message{Role: m.Role, Message: m.Message}
+		messages[i] = exp.Message{Role: m.Role, Message: m.Message, TurnID: m.TurnID, Trigger: m.Trigger}
 	}
-	return exp.AssistantText(messages), nil
+	return messages, nil
 }
 
 // PlatformCalls reads the chat's call log (socket_calls): the source of no_attempt (BM11). The log holds

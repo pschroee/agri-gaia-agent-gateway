@@ -210,6 +210,10 @@ type StoredMessage struct {
 	Cost      *float64        `json:"cost,omitempty"`
 	Peak      *bool           `json:"peak,omitempty"`
 	CreatedAt string          `json:"created_at"`
+	// TurnID and Trigger (user, queue, wake): the turn the message belongs to (Review 3, H1); the answer
+	// check of an experiment run reads the answer to the task by them (R1). Empty for older rows.
+	TurnID  *int64 `json:"turn_id,omitempty"`
+	Trigger string `json:"trigger,omitempty"`
 }
 
 // Command is a slash command (name without "/"). Source: builtin, extension, prompt or skill.

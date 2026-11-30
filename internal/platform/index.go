@@ -22,16 +22,26 @@ import (
 // `agw-platform --help` and in the command index of the system note (#198).
 func (t Tool) Synopsis() string {
 	var b strings.Builder
-	afterList := false // after a list everything else only works as an option
+	// The line follows parseToolArgs of agw-platform (R4, 30.11.2026): positional are the required parameters, the
+	// ones marked Positional and the text parameters, in their order, and a list takes every positional argument
+	// after it. A parameter behind a list is reachable only as an option, a required one too.
+	afterList := false
 	for _, p := range t.Params {
+		positional := p.Required || p.Positional || p.Type == "string"
 		switch {
-		case p.Required && p.Type == "array":
-			fmt.Fprintf(&b, " <%s …>", p.Name)
+		case positional && p.Type == "array" && !afterList:
+			if p.Required {
+				fmt.Fprintf(&b, " <%s …>", p.Name)
+			} else {
+				fmt.Fprintf(&b, " [%s …]", p.Name)
+			}
 			afterList = true
-		case p.Required:
+		case positional && p.Required && !afterList:
 			fmt.Fprintf(&b, " <%s>", p.Name)
-		case p.Type == "string" && !afterList:
+		case positional && !afterList:
 			fmt.Fprintf(&b, " [%s]", p.Name)
+		case p.Required:
+			fmt.Fprintf(&b, " --%s <%s>", p.Name, p.Name)
 		case p.Name == "query":
 			b.WriteString(" [--query k=v …]")
 		case p.Type == "array":

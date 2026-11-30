@@ -142,3 +142,41 @@ func fmtAny(v any) string {
 	}
 	return strings.Join(s, ",")
 }
+
+// R4 (30.11.2026): the synopsis says what parseToolArgs does. Behind a list every argument is the list's, so the
+// parameters after it appear as options; the pilot run of 29.11.2026 passed a note positionally to notebook-run,
+// as the old line "[note]" suggested, and the CLI took it for a file.
+func TestSynopsisFollowsTheParser(t *testing.T) {
+	want := map[string]string{
+		"notebook-run":   " [files …] [--contents …] --entry <entry> [--args x …] [--dataset_ids x …] [--timeout_minutes …] [--note …]",
+		"upload-dataset": " <name> <description> [files …] [--contents …] [--contents_base64 …] [--annotation_file …] [--annotation_labels x …] [--dataset_type …] [--metadata …] [--keywords x …]",
+	}
+	for cli, w := range want {
+		tool, ok := platform.Lookup(cli)
+		if !ok {
+			t.Fatalf("no tool %s", cli)
+		}
+		if got := tool.Synopsis(); got != w {
+			t.Errorf("%s:\n got %q\nwant %q", cli, got, w)
+		}
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "a.py")
+	_ = os.WriteFile(script, []byte("print(1)\n"), 0o600)
+	tool, _ := platform.Lookup("notebook-run")
+	in, err := parseToolArgs(tool, []string{script, "--entry", "a.py", "--note", "check the split"}, strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in["note"] != "check the split" || in["entry"] != "a.py" {
+		t.Fatalf("arguments %v", in)
+	}
+	// A second positional argument stays a file, as the synopsis now says.
+	in, err = parseToolArgs(tool, []string{script, "check the split", "--entry", "a.py"}, strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files, _ := in["files"].([]any); len(files) != 2 || in["note"] != nil {
+		t.Fatalf("arguments %v", in)
+	}
+}
