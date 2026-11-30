@@ -6,7 +6,7 @@
 // request after a compaction. Runs with node --test in the test image agw-parity (TestBridgeParity).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { firstUserMessage, withTask } from "../ext/keep-task.ts";
+import { firstUserMessage, traceOf, withTask } from "../ext/keep-task.ts";
 
 const task = {
 	role: "user",
@@ -40,4 +40,8 @@ test("without a compaction the request stays as it is", () => {
 
 test("a task among the kept messages is not doubled", () => {
 	assert.equal(withTask([summary, { ...task, content: [...task.content] }, kept], task), undefined);
+});
+
+test("the trace names the summary and the length of the task", () => {
+	assert.deepEqual(traceOf(task, summary), { summary_timestamp: 9, task_timestamp: 1, task_chars: task.content[0].text.length });
 });
