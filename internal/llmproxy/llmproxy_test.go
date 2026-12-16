@@ -117,7 +117,8 @@ func TestRejectsForeignPaths(t *testing.T) {
 
 func TestBodyTooLarge(t *testing.T) {
 	px, _, _ := setup(t)
-	big := `{"model":"m1","x":"` + strings.Repeat("a", maxBody) + `"}`
+	px.Config.Handler.(*Proxy).buffers.limit = 1024
+	big := `{"model":"m1","x":"` + strings.Repeat("a", 1024) + `"}`
 	resp, _ := http.Post(px.URL+"/llm/p/chat/completions", "application/json", strings.NewReader(big))
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized: %d", resp.StatusCode)

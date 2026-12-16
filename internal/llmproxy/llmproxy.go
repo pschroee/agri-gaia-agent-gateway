@@ -24,10 +24,8 @@ import (
 )
 
 const (
-	// maxBody bounds one model request. An agent that views images (tool results of type image, 1 to 4 MB each as
-	// base64) resends all of them with every call; 16 MiB ended experiment runs with 413 after about ten images.
-	maxBody       = 64 << 20
-	maxConcurrent = 32
+	maxConcurrent      = 32
+	defaultBufferBytes = 512 << 20
 )
 
 // allowedPaths are the endpoints per API kind; everything else (files, batches,
@@ -39,9 +37,10 @@ var allowedPaths = map[string][]string{
 }
 
 type Proxy struct {
-	cat *config.Catalog
-	sem chan struct{}
-	rec Recorder
+	cat     *config.Catalog
+	sem     chan struct{}
+	buffers bodyPool
+	rec     Recorder
 	// retry: repetition of calls that failed before the first byte (experiment runs only), see retry.go.
 	retry RetryConfig
 
@@ -57,7 +56,7 @@ func (p *Proxy) SetRecorder(r Recorder) { p.rec = r }
 func (p *Proxy) SetRetry(c RetryConfig) { p.retry = c }
 
 func New(cat *config.Catalog) *Proxy {
-	return &Proxy{cat: cat, sem: make(chan struct{}, maxConcurrent), retry: DefaultRetry(), inFlight: map[string]int{}}
+	return &Proxy{buffers: bodyPool{limit: defaultBufferBytes}, cat: cat, sem: make(chan struct{}, maxConcurrent), retry: DefaultRetry(), inFlight: map[string]int{}}
 }
 
 // enter counts a running call of the chat; false if the limit is reached.
@@ -84,29 +83,19 @@ func (p *Proxy) leave(chatID string) {
 // string. encoding/json otherwise matches keys leniently (last match
 // wins), the provider exactly – that would allow bypassing the list.
 func modelOf(body []byte) (string, error) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	tok, err := dec.Token()
-	if err != nil || tok != json.Delim('{') {
-		return "", errors.New("request is not a JSON object")
-	}
 	model, found := "", 0
-	for dec.More() {
-		kt, err := dec.Token()
-		if err != nil {
-			return "", err
-		}
-		key, _ := kt.(string)
-		var val json.RawMessage
-		if err := dec.Decode(&val); err != nil {
-			return "", err
-		}
+	err := walkFields(body, func(key string, val []byte) error {
 		if !strings.EqualFold(key, "model") {
-			continue
+			return nil
 		}
 		found++
-		if key != "model" || json.Unmarshal(val, &model) != nil {
-			return "", errors.New("field model ambiguous or not a string")
+		if key != "model" || len(val) == 0 || val[0] != '"' || json.Unmarshal(val, &model) != nil {
+			return errors.New("field model ambiguous or not a string")
 		}
+		return nil
+	})
+	if err != nil {
+		return "", err
 	}
 	if found != 1 {
 		return "", errors.New("field model missing or present more than once")
@@ -117,12 +106,13 @@ func modelOf(body []byte) (string, error) {
 // toolsetOf extracts the tools of a request body and returns their canonical form (keys sorted by encoding/json,
 // which sorts map keys) with its SHA-256 (X5.6). ok is false when the request carries no tools list.
 func toolsetOf(body []byte) (sha string, tools json.RawMessage, ok bool) {
-	var req map[string]json.RawMessage
-	if json.Unmarshal(body, &req) != nil {
-		return "", nil, false
-	}
-	raw, found := req["tools"]
-	if !found {
+	var raw []byte
+	if walkFields(body, func(key string, val []byte) error {
+		if key == "tools" {
+			raw = val
+		}
+		return nil
+	}) != nil || raw == nil {
 		return "", nil, false
 	}
 	var v any
@@ -206,7 +196,7 @@ func requestMetaOf(body []byte) map[string]any {
 		Thinking *struct {
 			Type string `json:"type"`
 		} `json:"thinking"`
-		Messages []json.RawMessage `json:"messages"`
+		Messages compactionFlag `json:"messages"`
 	}
 	if json.Unmarshal(body, &req) != nil {
 		return nil
@@ -230,7 +220,7 @@ func requestMetaOf(body []byte) map[string]any {
 	if json.Unmarshal(req.Tags, &tags) == nil && len(tags) > 0 {
 		meta["tags"] = tags
 	}
-	if len(req.Messages) > 0 && isCompactionRequest(req.Messages[0]) {
+	if req.Messages {
 		meta["purpose"] = PurposeCompaction
 	}
 	return meta
@@ -313,9 +303,17 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		deny(w, http.StatusTooManyRequests, "too many concurrent requests")
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
-	if err != nil || len(body) > maxBody {
-		deny(w, http.StatusRequestEntityTooLarge, "request too large")
+	body, release, err := p.buffers.read(r)
+	defer release()
+	if err != nil {
+		switch err {
+		case errTooLarge:
+			deny(w, http.StatusRequestEntityTooLarge, err.Error())
+		case errBusy:
+			deny(w, http.StatusTooManyRequests, err.Error())
+		default:
+			deny(w, http.StatusBadRequest, "cannot read request body")
+		}
 		return
 	}
 	model, err := modelOf(body)
