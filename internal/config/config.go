@@ -359,20 +359,21 @@ func (c *Catalog) PiModelsJSON(proxyBase string) ([]byte, error) {
 
 // Env holds the settings from the environment.
 type Env struct {
-	HTTPAddr     string
-	ProxyAddr    string
-	WebProxyAddr string // web proxy for web_search/web_extract from pi's container
-	WebProxyURL  string // how pi's container reaches the web proxy
-	SearxURL     string // own SearXNG service as seen from the orchestrator (empty: none)
-	ProxyBaseURL string // how the sandbox reaches the proxy
-	CatalogPath  string
-	DatabaseURL  string
-	S3Endpoint   string
-	S3AccessKey  string
-	S3SecretKey  string
-	S3Bucket     string
-	Image        string // execution sandbox (E9): tools, Python, Typst …
-	PiImage      string // pi's container (E9): no shell, no Python
+	ProxyBufferMiB int // total input capacity of the model proxy (zero uses the built-in default)
+	HTTPAddr       string
+	ProxyAddr      string
+	WebProxyAddr   string // web proxy for web_search/web_extract from pi's container
+	WebProxyURL    string // how pi's container reaches the web proxy
+	SearxURL       string // own SearXNG service as seen from the orchestrator (empty: none)
+	ProxyBaseURL   string // how the sandbox reaches the proxy
+	CatalogPath    string
+	DatabaseURL    string
+	S3Endpoint     string
+	S3AccessKey    string
+	S3SecretKey    string
+	S3Bucket       string
+	Image          string // execution sandbox (E9): tools, Python, Typst …
+	PiImage        string // pi's container (E9): no shell, no Python
 	// SkillsPath: the skill directory copied into the gateway image (X8.2). Its checksum names the
 	// skills a slot runs with; the source is images/agw-basis/skills in the build context.
 	SkillsPath      string
@@ -658,6 +659,7 @@ func FromEnv() Env {
 	return Env{
 		HTTPAddr:               ":" + str("AGW_HTTP_PORT", "18480"),
 		ProxyAddr:              ":" + str("AGW_PROXY_PORT", "18481"),
+		ProxyBufferMiB:         num("AGW_PROXY_BUFFER_MIB", 0),
 		WebProxyAddr:           ":" + str("AGW_WEB_PROXY_PORT", "18486"),
 		WebProxyURL:            str("AGW_WEB_PROXY_URL", "http://orchestrator:18486"),
 		SearxURL:               str("AGW_SEARXNG_URL", "http://searxng:8080"),

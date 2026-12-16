@@ -478,6 +478,7 @@ func run() error {
 		ExpAPIToken: env.ExpAPIToken, ExpAccount: expAccount, Environment: environment, APIIndex: apiIndex}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 64 << 10, BaseContext: func(net.Listener) context.Context { return baseCtx }}
 	proxy := llmproxy.New(cat)
+	proxy.SetBufferMiB(env.ProxyBufferMiB)
 	proxy.SetRetry(retry)
 	slog.Info("LLM proxy: repetition of failed calls of experiment runs", "policy", retry.String())
 	proxy.SetRecorder(m) // assignment per slot, billing, hard limit of concurrent agents

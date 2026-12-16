@@ -123,3 +123,13 @@ The HTTP API is described in `API.md`; design decisions and their rationale in `
 
 MIT, see `LICENSE`. The copies under `third_party/` are MIT-licensed by their authors; REUSE annotations are in
 `REUSE.toml`.
+
+### Large model requests
+
+The model proxy keeps the complete image history supplied by the agent. It shares
+512 MiB of input buffer capacity across concurrent requests. Set
+`AGW_PROXY_BUFFER_MIB` to a positive number of MiB before startup to tune this
+for the host. Allow additional memory for JSON processing, rewritten bodies,
+concurrent sessions and the Go runtime. The proxy returns 429 when other calls
+occupy the required space and 413 if a single body exceeds capacity. It never
+drops images to make a request fit. Provider limits remain independent.

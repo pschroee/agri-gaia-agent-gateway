@@ -7,7 +7,6 @@ package llmproxy
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -36,12 +35,8 @@ func setFields(body []byte, fields map[string]json.RawMessage) ([]byte, error) {
 	if len(fields) == 0 {
 		return body, nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	tok, err := dec.Token()
-	if err != nil || tok != json.Delim('{') {
-		return nil, errors.New("request is not a JSON object")
-	}
 	var out bytes.Buffer
+	out.Grow(len(body) + 256)
 	out.WriteByte('{')
 	first := true
 	written := map[string]bool{}
@@ -59,32 +54,18 @@ func setFields(body []byte, fields map[string]json.RawMessage) ([]byte, error) {
 		out.Write(val)
 		return nil
 	}
-	for dec.More() {
-		kt, err := dec.Token()
-		if err != nil {
-			return nil, err
-		}
-		key, ok := kt.(string)
-		if !ok {
-			return nil, errors.New("request is not a JSON object")
-		}
-		var val json.RawMessage
-		if err := dec.Decode(&val); err != nil {
-			return nil, err
-		}
+	err := walkFields(body, func(key string, val []byte) error {
 		if repl, own := fields[key]; own {
 			if written[key] {
-				return nil, fmt.Errorf("field %s present more than once", key)
+				return fmt.Errorf("field %s present more than once", key)
 			}
 			written[key] = true
 			val = repl
 		}
-		if err := write(key, val); err != nil {
-			return nil, err
-		}
-	}
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
-		return nil, errors.New("request is not a JSON object")
+		return write(key, val)
+	})
+	if err != nil {
+		return nil, err
 	}
 	names := make([]string, 0, len(fields))
 	for k := range fields {
