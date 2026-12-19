@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -106,8 +107,10 @@ type Provider struct {
 func (p Provider) APIKey() string { return os.Getenv(p.APIKeyEnv) }
 
 type Catalog struct {
-	Default   string     `json:"default"`
-	Providers []Provider `json:"providers"`
+	ModelTransport http.RoundTripper `json:"-"`
+	Quota          string            `json:"-"`
+	Default        string            `json:"default"`
+	Providers      []Provider        `json:"providers"`
 	// ExtraHost is AGW_LLM_EXTRA_HOST ("name:ip"), the host mapping Compose gives the orchestrator for an
 	// internal endpoint. It is part of the effective catalog (and its checksum), never of models.json.
 	ExtraHost string `json:"-"`

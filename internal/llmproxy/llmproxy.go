@@ -190,6 +190,7 @@ func requestMetaOf(body []byte) map[string]any {
 		MaxTokens           *int64          `json:"max_tokens"`
 		MaxCompletionTokens *int64          `json:"max_completion_tokens"`
 		Tags                json.RawMessage `json:"tags"`
+		ReasoningEffort     json.RawMessage `json:"reasoning_effort"`
 		ChatTemplateKwargs  *struct {
 			EnableThinking *bool `json:"enable_thinking"`
 		} `json:"chat_template_kwargs"`
@@ -215,6 +216,15 @@ func requestMetaOf(body []byte) map[string]any {
 		meta["thinking"] = "on"
 	case req.Thinking != nil && req.Thinking.Type == "disabled":
 		meta["thinking"] = "off"
+	}
+	// Record the requested effort, not a claim about the provider's internal behavior.
+	// Never put arbitrary sandbox-controlled strings in the metadata.
+	var effort string
+	if json.Unmarshal(req.ReasoningEffort, &effort) == nil {
+		switch effort {
+		case "none", "off", "minimal", "low", "medium", "high", "xhigh", "max":
+			meta["reasoning_effort"] = effort
+		}
 	}
 	var tags []string
 	if json.Unmarshal(req.Tags, &tags) == nil && len(tags) > 0 {
@@ -382,10 +392,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	started := time.Now()
-	var transport http.RoundTripper
+	transport := p.cat.ModelTransport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
 	var rt *retryTransport
 	if att.Experiment {
-		rt = &retryTransport{base: http.DefaultTransport, body: func() io.ReadCloser { return io.NopCloser(bytes.NewReader(body)) },
+		rt = &retryTransport{base: transport, body: func() io.ReadCloser { return io.NopCloser(bytes.NewReader(body)) },
 			log: provID, cfg: p.retry, chat: chatID}
 		transport = rt
 	}

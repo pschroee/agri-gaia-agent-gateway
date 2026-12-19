@@ -210,3 +210,30 @@ func TestProxyMarksCompactionRequest(t *testing.T) {
 		t.Fatalf("meta carries message text: %s", b)
 	}
 }
+
+// A level is not a switch. Missing and unrecognized values do not erase other metadata.
+func TestProxyRequestedEffort(t *testing.T) {
+	rec := &fakeRecorder{chat: "chat-1"}
+	srv, bodies := farmProxy(t, rec, farmReply)
+	for i, val := range []string{`"high"`, `"medium"`, `"not a level"`, `123`, `null`} {
+		body := `{"model":"tagged","max_tokens":16384,"reasoning_effort":` + val + `}`
+		if resp, out := postModel(t, srv, body); resp.StatusCode != 200 {
+			t.Fatalf("%d %s", resp.StatusCode, out)
+		}
+		meta := rec.calls[i].RequestMeta
+		var sent map[string]json.RawMessage
+		if err := json.Unmarshal(bodies.last(), &sent); err != nil || string(sent["reasoning_effort"]) != val {
+			t.Fatalf("effort changed: %v", err)
+		}
+		if meta["max_tokens"] != int64(16384) {
+			t.Fatal(meta)
+		}
+		if i < 2 {
+			if meta["reasoning_effort"] != strings.Trim(val, `"`) {
+				t.Fatal(meta)
+			}
+		} else if _, ok := meta["reasoning_effort"]; ok {
+			t.Fatal(meta)
+		}
+	}
+}

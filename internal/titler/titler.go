@@ -61,7 +61,7 @@ type Client struct {
 
 // New creates the client; model ("provider/model") replaces the chat's model if set.
 func New(cat *config.Catalog, model string) *Client {
-	return &Client{cat: cat, model: model, http: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{cat: cat, model: model, http: &http.Client{Transport: cat.ModelTransport, Timeout: 30 * time.Second}}
 }
 
 // Title asks the model for a title for the first message text. Even on an error
