@@ -264,7 +264,7 @@ type LLMCall = { id: number; slot_id: string; source_ip: string; model: string; 
   model_reported?: string /* X3.7: the model the provider reported in the response, with its system fingerprint where it reports one; missing for older rows and responses without either */;
   reasoning: number /* issue #279: thinking tokens (usage.completion_tokens_details.reasoning_tokens), part of output; 0 when not reported */;
   upstream_headers?: Record<string, string> /* the response headers named in AGW_LLM_INSTANCE_HEADERS (lower case, values cut at 256 characters): which instance of a model farm served the call; missing when none */;
-  request_meta?: { thinking?: "on" | "off"; max_tokens?: number; tags?: string[] } /* the shape of the request as the proxy sent it; never message content */ };
+  request_meta?: { thinking?: "on" | "off"; reasoning_effort?: string; max_tokens?: number; tags?: string[] } /* the shape of the request as the proxy sent it; never message content */ };
 
 // Operation the orchestrator executed for a tool in the execution sandbox (E9).
 // Proven, because it executed and recorded it itself. One tool call can have several

@@ -46,6 +46,7 @@ func LoadEffectiveCatalog(path string, getenv func(string) string) (*Catalog, er
 		}
 		cat.Default = agwModel
 	}
+	cat.Quota = getenv("AGW_LLM_QUOTA")
 	return cat, nil
 }
 
@@ -56,7 +57,8 @@ func (c *Catalog) EffectiveJSON() ([]byte, error) {
 	b, err := json.Marshal(struct {
 		Catalog   *Catalog `json:"catalog"`
 		ExtraHost string   `json:"extra_host"`
-	}{c, c.ExtraHost})
+		Quota     string   `json:"quota,omitempty"`
+	}{c, c.ExtraHost, c.Quota})
 	if err != nil {
 		return nil, err
 	}

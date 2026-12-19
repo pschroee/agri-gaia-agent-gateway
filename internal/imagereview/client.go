@@ -74,7 +74,7 @@ type Client struct {
 
 // NewClient builds the client of the chat's model.
 func NewClient(cat *config.Catalog) *Client {
-	return &Client{cat: cat, http: &http.Client{Timeout: timeout}}
+	return &Client{cat: cat, http: &http.Client{Transport: cat.ModelTransport, Timeout: timeout}}
 }
 
 // Ask asks the model with the given fixed system prompt about the images of this call and answers the raw

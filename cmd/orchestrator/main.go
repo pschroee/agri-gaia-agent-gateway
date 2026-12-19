@@ -32,6 +32,7 @@ import (
 	"agw/internal/pkggate"
 	"agw/internal/platform"
 	"agw/internal/pool"
+	"agw/internal/quota"
 	"agw/internal/sandbox"
 	"agw/internal/sock"
 	"agw/internal/store"
@@ -149,6 +150,24 @@ func run() error {
 		return err
 	}
 	defer st.Close()
+	if cat.Quota != "" {
+		gate, err := quota.New(cat.Quota, st)
+		if err != nil {
+			return err
+		}
+		for _, provider := range cat.Providers {
+			u, e := url.Parse(provider.Upstream)
+			if e == nil && strings.EqualFold(u.Hostname(), gate.Host) {
+				cat.ModelTransport = gate
+			}
+		}
+		if cat.ModelTransport == nil {
+			return fmt.Errorf("AGW_LLM_QUOTA host missing from catalog")
+		}
+		if err := gate.Publish(ctx, cat.Quota); err != nil {
+			return err
+		}
+	}
 	blobs, err := artifacts.NewS3(ctx, env.S3Endpoint, env.S3AccessKey, env.S3SecretKey, env.S3Bucket)
 	if err != nil {
 		return err
